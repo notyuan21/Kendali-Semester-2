@@ -396,7 +396,40 @@ function load(){
   return defaults();
 }
 var S=load();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function save(){S._ts=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}schedPush()}
+/* ---------- sinkron Google Apps Script ---------- */
+var SYK='kendali-s2-sync',SY={};try{SY=JSON.parse(localStorage.getItem(SYK)||'{}')||{}}catch(e){SY={}}
+var syncT=null,syncMsg='';
+function syncOn(){return !!(SY&&SY.url&&SY.token)}
+function setMsg(m){syncMsg=m;var el=document.getElementById('sync-msg');if(el)el.textContent=m}
+function schedPush(){if(!syncOn())return;clearTimeout(syncT);syncT=setTimeout(push,2000)}
+function post(body){return fetch(SY.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({token:SY.token},body))}).then(function(r){return r.json()})}
+function push(){
+  if(!syncOn())return;setMsg('Menyimpan ke Google...');
+  post({action:'put',ts:S._ts||0,data:S}).then(function(r){
+    if(r.error)setMsg('Ditolak: URL atau kata sandi salah ('+r.error+')');
+    else if(r.newer){setMsg('Ada data lebih baru di Google, memuat...');pull()}
+    else setMsg('Tersimpan di Google pukul '+new Date().toLocaleTimeString('id-ID'));
+  }).catch(function(){setMsg('Gagal terhubung. Data tetap aman di perangkat ini.')});
+}
+function applyRemote(d){try{localStorage.setItem(KEY,JSON.stringify(d))}catch(e){}S=load();renderAll()}
+function pull(){
+  if(!syncOn())return;setMsg('Memeriksa data di Google...');
+  post({action:'get'}).then(function(r){
+    if(r.error){setMsg('Ditolak: URL atau kata sandi salah ('+r.error+')');return}
+    if(r.data&&(r.ts||0)>(S._ts||0)){applyRemote(r.data);setMsg('Data terbaru dimuat dari Google')}
+    else if(!r.data||(S._ts||0)>(r.ts||0)){if(!S._ts)S._ts=Date.now();push()}
+    else setMsg('Sudah sinkron, pukul '+new Date().toLocaleTimeString('id-ID'));
+  }).catch(function(){setMsg('Gagal terhubung. Data tetap aman di perangkat ini.')});
+}
+function syncCard(){
+  return '<div class="card stack" style="margin-top:16px"><h2>Sinkron antar perangkat (Google)</h2><p class="muted small-t" style="margin:0">Hubungkan ke Google Apps Script milikmu supaya data sama di HP dan laptop. Panduan pemasangannya ada di berkas PANDUAN-SINKRON. Alamat dan kata sandi hanya disimpan di perangkat ini dan harus diisi di tiap perangkat.</p>'
+   +'<label class="f" for="sy-url">Alamat Web app (berakhiran /exec)<input type="url" id="sy-url" placeholder="https://script.google.com/macros/s/.../exec" value="'+esc(SY.url||'')+'"></label>'
+   +'<label class="f" for="sy-token">Kata sandi<input type="password" id="sy-token" autocomplete="off" value="'+esc(SY.token||'')+'"></label>'
+   +'<div class="row"><button class="btn primary" data-act="syncsave">Simpan dan sinkronkan</button><button class="btn" data-act="syncnow">Sinkron sekarang</button><button class="btn danger" data-act="syncoff">Putuskan</button></div>'
+   +'<p class="muted small-t" id="sync-msg" style="margin:0">'+esc(syncMsg||(syncOn()?'Tersambung.':'Belum tersambung.'))+'</p>'
+   +'<p class="muted small-t" style="margin:0">Jika dua perangkat mengubah data bersamaan, versi yang paling baru disimpan yang dipakai. Buka aplikasi di satu perangkat saja saat mengisi, dan tunggu pesan "Tersimpan" sebelum berpindah.</p></div>';
+}
 function C(id){return S.courses.filter(function(c){return c.id===id})[0]}
 function PR(id){return S.prompts.filter(function(p){return p.id===id})[0]}
 function toast(m){var t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(toast.h);toast.h=setTimeout(function(){t.hidden=true},2600)}
@@ -821,6 +854,7 @@ function renderData(){
    +'<div class="card stack"><h2>Pulihkan</h2><p class="muted small-t" style="margin:0">Tempel data cadangan dari perangkat lain. Isi di perangkat ini akan diganti.</p>'
    +'<textarea id="im-text" placeholder="Tempel data cadangan di sini" aria-label="Tempel data cadangan"></textarea><div class="row"><button class="btn" data-act="import">Pulihkan</button><button class="btn danger" id="rst" data-act="reset">Hapus semua data</button></div></div></div>';
   $('#ex-text').value=JSON.stringify(S);
+  $('#v-data').insertAdjacentHTML('beforeend',syncCard());
 }
 
 /* ---------- navigasi ---------- */
@@ -858,6 +892,9 @@ document.addEventListener('click',function(e){
       if(b.dataset.armed){S.prompts=S.prompts.filter(function(q){return q.id!==b.dataset.pid});save();renderPrompt()}
       else{b.dataset.armed='1';b.textContent='Klik lagi untuk hapus';setTimeout(function(){b.dataset.armed='';b.textContent='Hapus'},3500)}
     }
+    else if(act==='syncsave'){var u=($('#sy-url').value||'').trim(),k=($('#sy-token').value||'').trim();if(!/^https:\/\/script\.google\.com\//.test(u)||!k){toast('Isi alamat Web app dan kata sandi dulu');return}SY={url:u,token:k};try{localStorage.setItem(SYK,JSON.stringify(SY))}catch(er){}pull()}
+    else if(act==='syncnow'){if(!syncOn()){toast('Belum tersambung');return}pull()}
+    else if(act==='syncoff'){SY={};try{localStorage.removeItem(SYK)}catch(er){}setMsg('Belum tersambung.');var a1=$('#sy-url'),a2=$('#sy-token');if(a1)a1.value='';if(a2)a2.value=''}
     else if(act==='export'){var ex=$('#ex-text');ex.value=JSON.stringify(S);try{navigator.clipboard.writeText(ex.value).then(function(){toast('Data tersalin')},function(){ex.select();toast('Teks terpilih. Salin manual.')})}catch(er){ex.select();toast('Teks terpilih. Salin manual.')}}
     else if(act==='import'){
       var raw=$('#im-text').value.trim();
@@ -922,5 +959,7 @@ window.addEventListener('hashchange',function(){go(location.hash.replace('#','')
 
 renderAll();
 go(location.hash.replace('#',''));
+pull();
+document.addEventListener('visibilitychange',function(){if(!document.hidden)pull()});
 })();
 </script>
